@@ -1,36 +1,63 @@
+<div align="center">
+
+<img src="docs/moor-logo.png" alt="moor logo" width="156">
+
 # moor
 
-<p align="center">
-  <img src="docs/moor-logo.png" alt="moor logo" width="180">
-</p>
+Remember SSH servers. Connect by name.
 
-moor remembers SSH servers and connects to them by a short name.
+<img alt="MIT license" src="https://img.shields.io/badge/license-MIT-0A1D3B?style=flat-square">
+<img alt="Rust 1.88 or newer" src="https://img.shields.io/badge/rust-1.88%2B-CB9F58?style=flat-square&labelColor=0A1D3B">
+<img alt="macOS, Linux, and Windows" src="https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20Windows-0A1D3B?style=flat-square">
 
-A server is a name you pick, a host, a port, a user, and how you log in. The list lives in `~/.moor/servers.toml` (`%USERPROFILE%\.moor\servers.toml` on Windows). Private keys stay in the files you already have; moor stores the path.
+</div>
 
-It runs on macOS, Linux, and Windows. bash, zsh, fish, PowerShell, and cmd can all launch it, because it is an ordinary program on `PATH`.
-
-## Install
-
-Install Rust, then:
-
-```sh
-git clone https://github.com/MROMER444/moor.git
-cd moor
-cargo install --path . --root ~/.local
-```
-
-On macOS and Linux that puts `moor` at `~/.local/bin/moor`. On Windows, install with Cargo's own bin directory instead, which is already on `PATH`:
-
-```powershell
-cargo install --path .
-```
-
-`moor ssh` needs OpenSSH (`ssh` on `PATH`). Windows calls this the OpenSSH Client optional feature.
+moor keeps a list of servers on your machine and opens one by the short name you chose. A server is a name, a host, a port, a user, and how you log in. bash, zsh, fish, PowerShell, and cmd can all launch it once `moor` is on `PATH`.
 
 ## Commands
 
-Register a server. Port `22` is the default. The password is typed at the prompt.
+| Command | What it does |
+| --- | --- |
+| `moor list` | Show every server |
+| `moor add <name>` | Register one. The password is typed at the prompt |
+| `moor ssh <name>` | Connect with the saved details |
+| `moor rm <name>` | Remove one server, and its saved password |
+
+`moor list` prints a table:
+
+```text
+$ moor list
+┌──────────┬──────────┬─────────────────────────┐
+│ NAME     │ LOGIN    │ TARGET                  │
+├──────────┼──────────┼─────────────────────────┤
+│ db       │ key      │ ubuntu@198.51.100.20:22 │
+│ prod-web │ password │ deploy@203.0.113.10:22  │
+│ staging  │ plain    │ dev@10.0.0.8:2222       │
+└──────────┴──────────┴─────────────────────────┘
+```
+
+With no servers yet, moor prints `No servers yet. Register one with moor add <name>.`
+
+## Register a server
+
+Port `22` is the default. Pick a login kind at the prompt.
+
+<table>
+  <tr>
+    <td valign="top" width="33%">
+      <strong>password</strong><br><br>
+      Host, port, user, and a password saved for your user.
+    </td>
+    <td valign="top" width="33%">
+      <strong>key</strong><br><br>
+      Host, port, user, and the path to a private key you already have.
+    </td>
+    <td valign="top" width="33%">
+      <strong>plain</strong><br><br>
+      Host, port, and user. Your ssh-agent, default keys, or <code>~/.ssh/config</code> do the rest.
+    </td>
+  </tr>
+</table>
 
 ```text
 $ moor add prod-web
@@ -57,26 +84,7 @@ Login (password/key/plain): plain
 Saved staging.
 ```
 
-Three login kinds:
-
-- **password.** Host, port, user, and a password saved for your user.
-- **key.** Host, port, user, and the path to a private key.
-- **plain.** Host, port, and user. This is the `ssh user@host` case: your ssh-agent, default keys, or `~/.ssh/config` do the rest.
-
-List them:
-
-```text
-$ moor list
-┌──────────┬──────────┬─────────────────────────┐
-│ NAME     │ LOGIN    │ TARGET                  │
-├──────────┼──────────┼─────────────────────────┤
-│ db       │ key      │ ubuntu@198.51.100.20:22 │
-│ prod-web │ password │ deploy@203.0.113.10:22  │
-│ staging  │ plain    │ dev@10.0.0.8:2222       │
-└──────────┴──────────┴─────────────────────────┘
-```
-
-Connect:
+## Connect and remove
 
 ```text
 $ moor ssh db
@@ -84,22 +92,46 @@ $ moor ssh db
 
 `moor ssh prod-web` logs in as `deploy` and uses the saved password. `moor ssh staging` runs `ssh -p 2222 dev@10.0.0.8`.
 
-Delete one server. A password server loses its saved password too.
-
 ```text
 $ moor rm staging
 Removed staging.
 ```
 
+Removing a password server also deletes the saved password.
+
+`moor ssh` needs OpenSSH (`ssh` on `PATH`). On Windows that is the OpenSSH Client optional feature.
+
+## Install
+
+Install Rust 1.88 or newer, then:
+
+```sh
+git clone https://github.com/MROMER444/moor.git
+cd moor
+cargo install --path . --root ~/.local
+```
+
+On macOS and Linux that puts `moor` at `~/.local/bin/moor`. Add `~/.local/bin` to `PATH` if it is not there yet.
+
+On Windows, install into Cargo's own bin directory, which is already on `PATH`:
+
+```powershell
+cargo install --path .
+```
+
 ## Where secrets live
 
-`~/.moor/servers.toml` holds names, hosts, ports, users, login kinds, and key paths. On macOS and Linux that file is readable only by you.
+The server list is `~/.moor/servers.toml` (`%USERPROFILE%\.moor\servers.toml` on Windows). It holds names, hosts, ports, users, login kinds, and key paths. On macOS and Linux the directory is mode `0700` and the file is mode `0600`.
 
-A password is not written in the server list and is not passed as a command argument.
+A password is typed at the prompt. It is left out of the server list and out of the command line.
 
-- **macOS.** The login Keychain, through `/usr/bin/security`.
-- **Linux.** The desktop keyring (Secret Service: GNOME Keyring or KWallet). Key and plain logins work without it. A password login needs the keyring running.
-- **Windows.** Credential Manager.
+| System | Password store |
+| --- | --- |
+| macOS | Login Keychain, through `/usr/bin/security` |
+| Linux | Desktop keyring (Secret Service: GNOME Keyring or KWallet) |
+| Windows | Credential Manager |
+
+On Linux, key and plain logins work without the keyring. A password login needs the keyring running.
 
 The first connection to a password server stores a new host key. A host key that changes later is refused. Key and plain logins use SSH's normal host-key check.
 
@@ -110,3 +142,5 @@ Set `MOOR_HOME` to keep the server list somewhere other than `~/.moor`.
 ```sh
 cargo test
 ```
+
+GitHub Actions runs that test on macOS, Linux, and Windows for every push and pull request.
