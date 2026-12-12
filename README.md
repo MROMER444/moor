@@ -48,7 +48,7 @@ Saved db.
 $ moor add staging
 Host: 10.0.0.8
 Port [22]: 2222
-User: omer
+User: dev
 Login (password/key/plain): plain
 Saved staging.
 ```
@@ -63,10 +63,13 @@ List them:
 
 ```text
 $ moor list
-NAME      LOGIN     TARGET
-db        key       ubuntu@198.51.100.20:22
-prod-web  password  deploy@203.0.113.10:22
-staging   plain     omer@10.0.0.8:2222
+┌──────────┬──────────┬─────────────────────────┐
+│ NAME     │ LOGIN    │ TARGET                  │
+├──────────┼──────────┼─────────────────────────┤
+│ db       │ key      │ ubuntu@198.51.100.20:22 │
+│ prod-web │ password │ deploy@203.0.113.10:22  │
+│ staging  │ plain    │ dev@10.0.0.8:2222       │
+└──────────┴──────────┴─────────────────────────┘
 ```
 
 Connect:
@@ -75,7 +78,7 @@ Connect:
 $ moor ssh db
 ```
 
-`moor ssh prod-web` logs in as `deploy` and uses the saved password. `moor ssh staging` runs `ssh -p 2222 omer@10.0.0.8`.
+`moor ssh prod-web` logs in as `deploy` and uses the saved password. `moor ssh staging` runs `ssh -p 2222 dev@10.0.0.8`.
 
 Delete one server. A password server loses its saved password too.
 

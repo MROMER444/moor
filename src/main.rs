@@ -127,29 +127,64 @@ fn format_list(store: &Store) -> String {
     if store.servers.is_empty() {
         return "No servers yet. Register one with moor add <name>.\n".into();
     }
-    let name_w = store
+    let rows: Vec<[String; 3]> = store
         .servers
-        .keys()
-        .map(String::len)
-        .max()
-        .unwrap_or(0)
-        .max("NAME".len());
-    let login_w = store
-        .servers
-        .values()
-        .map(|server| server.auth.as_str().len())
-        .max()
-        .unwrap_or(0)
-        .max("LOGIN".len());
-    let mut out = format!("{:<name_w$}  {:<login_w$}  TARGET\n", "NAME", "LOGIN");
-    for (name, server) in &store.servers {
-        out.push_str(&format!(
-            "{name:<name_w$}  {:<login_w$}  {}\n",
-            server.auth,
-            server.target()
+        .iter()
+        .map(|(name, server)| [name.clone(), server.auth.to_string(), server.target()])
+        .collect();
+    let headers = ["NAME", "LOGIN", "TARGET"];
+    let widths = [0, 1, 2].map(|column| {
+        headers[column].chars().count().max(
+            rows.iter()
+                .map(|row| row[column].chars().count())
+                .max()
+                .unwrap_or(0),
+        )
+    });
+    let mut out = String::new();
+    out.push_str(&table_border('┌', '┬', '┐', widths));
+    out.push('\n');
+    out.push_str(&table_row(headers, widths));
+    out.push('\n');
+    out.push_str(&table_border('├', '┼', '┤', widths));
+    out.push('\n');
+    for row in &rows {
+        out.push_str(&table_row(
+            [row[0].as_str(), row[1].as_str(), row[2].as_str()],
+            widths,
         ));
+        out.push('\n');
     }
+    out.push_str(&table_border('└', '┴', '┘', widths));
+    out.push('\n');
     out
+}
+
+fn table_border(left: char, middle: char, right: char, widths: [usize; 3]) -> String {
+    let mut line = String::new();
+    line.push(left);
+    for (index, width) in widths.iter().enumerate() {
+        line.push_str(&"─".repeat(width + 2));
+        line.push(if index + 1 == widths.len() {
+            right
+        } else {
+            middle
+        });
+    }
+    line
+}
+
+fn table_row(cells: [&str; 3], widths: [usize; 3]) -> String {
+    let mut line = String::from("│");
+    for (cell, width) in cells.iter().zip(widths) {
+        let pad = width.saturating_sub(cell.chars().count());
+        line.push(' ');
+        line.push_str(cell);
+        line.push_str(&" ".repeat(pad));
+        line.push(' ');
+        line.push('│');
+    }
+    line
 }
 
 fn cmd_add(name: &str) -> Result<(), String> {
@@ -377,7 +412,7 @@ mod tests {
             Server {
                 host: "10.0.0.8".into(),
                 port: 2222,
-                user: "omer".into(),
+                user: "dev".into(),
                 auth: Auth::Plain,
                 key: None,
             },
@@ -386,10 +421,13 @@ mod tests {
         assert_eq!(
             text,
             "\
-NAME      LOGIN     TARGET
-db        key       ubuntu@198.51.100.20:22
-prod-web  password  deploy@203.0.113.10:22
-staging   plain     omer@10.0.0.8:2222
+┌──────────┬──────────┬─────────────────────────┐
+│ NAME     │ LOGIN    │ TARGET                  │
+├──────────┼──────────┼─────────────────────────┤
+│ db       │ key      │ ubuntu@198.51.100.20:22 │
+│ prod-web │ password │ deploy@203.0.113.10:22  │
+│ staging  │ plain    │ dev@10.0.0.8:2222       │
+└──────────┴──────────┴─────────────────────────┘
 "
         );
     }

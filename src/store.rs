@@ -279,7 +279,7 @@ mod tests {
                 port: 22,
                 user: "ubuntu".into(),
                 auth: Auth::Key,
-                key: Some("/Users/omer/.ssh/id_ed25519".into()),
+                key: Some("/keys/id_ed25519".into()),
             },
         );
         store.save(&dir).unwrap();
