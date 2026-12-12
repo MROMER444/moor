@@ -1,12 +1,14 @@
 # moor
 
-moor remembers SSH servers on this Mac and connects to them by a short name.
+moor remembers SSH servers and connects to them by a short name.
 
-A server is a name you pick, a host, a port, a user, and how you log in. The list lives in `~/.moor/servers.toml`. Passwords live in the macOS Keychain. Private keys stay in the files you already have; moor stores the path.
+A server is a name you pick, a host, a port, a user, and how you log in. The list lives in `~/.moor/servers.toml` (`%USERPROFILE%\.moor\servers.toml` on Windows). Private keys stay in the files you already have; moor stores the path.
+
+It runs on macOS, Linux, and Windows. bash, zsh, fish, PowerShell, and cmd can all launch it, because it is an ordinary program on `PATH`.
 
 ## Install
 
-Rust and macOS are required.
+Install Rust, then:
 
 ```sh
 git clone https://github.com/MROMER444/moor.git
@@ -14,7 +16,13 @@ cd moor
 cargo install --path . --root ~/.local
 ```
 
-That puts `moor` at `~/.local/bin/moor`.
+On macOS and Linux that puts `moor` at `~/.local/bin/moor`. On Windows, install with Cargo's own bin directory instead, which is already on `PATH`:
+
+```powershell
+cargo install --path .
+```
+
+`moor ssh` needs OpenSSH (`ssh` on `PATH`). Windows calls this the OpenSSH Client optional feature.
 
 ## Commands
 
@@ -47,7 +55,7 @@ Saved staging.
 
 Three login kinds:
 
-- **password.** Host, port, user, and a password saved in the Keychain.
+- **password.** Host, port, user, and a password saved for your user.
 - **key.** Host, port, user, and the path to a private key.
 - **plain.** Host, port, and user. This is the `ssh user@host` case: your ssh-agent, default keys, or `~/.ssh/config` do the rest.
 
@@ -67,9 +75,9 @@ Connect:
 $ moor ssh db
 ```
 
-`moor ssh prod-web` logs in as `deploy` and uses the Keychain password. `moor ssh staging` runs `ssh -p 2222 omer@10.0.0.8`.
+`moor ssh prod-web` logs in as `deploy` and uses the saved password. `moor ssh staging` runs `ssh -p 2222 omer@10.0.0.8`.
 
-Delete one server. A password server loses its Keychain item too.
+Delete one server. A password server loses its saved password too.
 
 ```text
 $ moor rm staging
@@ -78,9 +86,13 @@ Removed staging.
 
 ## Where secrets live
 
-`~/.moor/servers.toml` holds names, hosts, ports, users, login kinds, and key paths. Its directory is readable only by you.
+`~/.moor/servers.toml` holds names, hosts, ports, users, login kinds, and key paths. On macOS and Linux that file is readable only by you.
 
-A password is stored in the login Keychain under the service `moor`. moor talks to Keychain through `/usr/bin/security`. The password is not written in the server list and is not passed as a command argument.
+A password is not written in the server list and is not passed as a command argument.
+
+- **macOS.** The login Keychain, through `/usr/bin/security`.
+- **Linux.** The desktop keyring (Secret Service: GNOME Keyring or KWallet). Key and plain logins work without it. A password login needs the keyring running.
+- **Windows.** Credential Manager.
 
 The first connection to a password server stores a new host key. A host key that changes later is refused. Key and plain logins use SSH's normal host-key check.
 

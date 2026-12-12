@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -69,8 +68,18 @@ pub fn data_dir() -> Result<PathBuf, String> {
     {
         return Ok(PathBuf::from(dir));
     }
-    let home = env::var_os("HOME").ok_or_else(|| "HOME is not set".to_string())?;
-    Ok(PathBuf::from(home).join(".moor"))
+    Ok(home_dir()?.join(".moor"))
+}
+
+pub fn home_dir() -> Result<PathBuf, String> {
+    for key in ["HOME", "USERPROFILE"] {
+        if let Some(dir) = env::var_os(key)
+            && !dir.is_empty()
+        {
+            return Ok(PathBuf::from(dir));
+        }
+    }
+    Err("HOME is not set".into())
 }
 
 impl Store {
@@ -102,11 +111,14 @@ impl Store {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
         .open(path)
         .map_err(|error| format!("could not write {}: {error}", path.display()))?;
     file.write_all(bytes)
@@ -115,8 +127,31 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
-        .map_err(|error| format!("could not set permissions on {}: {error}", path.display()))
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .map_err(|error| format!("could not set permissions on {}: {error}", path.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, mode);
+        Ok(())
+    }
+}
+
+pub fn plain_absolute(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.as_os_str().to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            if let Some(unc) = rest.strip_prefix(r"UNC\") {
+                return PathBuf::from(format!(r"\\{unc}"));
+            }
+            return PathBuf::from(rest.to_string());
+        }
+    }
+    path
 }
 
 pub fn valid_name(name: &str) -> bool {
@@ -158,16 +193,18 @@ pub fn normalize_host(host: &str) -> String {
 }
 
 pub fn expand_tilde(path: &str) -> PathBuf {
-    let home = env::var_os("HOME");
+    let Ok(home) = home_dir() else {
+        return PathBuf::from(path);
+    };
     if path == "~" {
-        return home
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(path));
+        return home;
     }
-    if let Some(rest) = path.strip_prefix("~/")
-        && let Some(home) = home
-    {
-        return PathBuf::from(home).join(rest);
+    if let Some(rest) = path.strip_prefix("~/") {
+        return home.join(rest);
+    }
+    #[cfg(windows)]
+    if let Some(rest) = path.strip_prefix("~\\") {
+        return home.join(rest);
     }
     PathBuf::from(path)
 }
@@ -251,14 +288,18 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.find("[servers.db]").unwrap() < text.find("[servers.prod-web]").unwrap());
         assert!(!text.contains("password ="));
-        assert_eq!(
-            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        assert_eq!(
-            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
-            0o700
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(
+                fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
 
         let loaded = Store::load(&dir).unwrap();
         assert_eq!(loaded, store);

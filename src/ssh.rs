@@ -1,5 +1,4 @@
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 use crate::store::{Auth, Server};
@@ -49,7 +48,20 @@ pub fn exec(name: &str, server: &Server) -> io::Error {
             Err(error) => return error,
         }
     }
-    cmd.exec()
+    // Unix replaces this process so the terminal stays attached to ssh.
+    // Windows waits for ssh and exits with its status.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.exec()
+    }
+    #[cfg(windows)]
+    {
+        match cmd.status() {
+            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+            Err(error) => error,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -9,11 +9,11 @@ use std::process::ExitCode;
 
 use store::{Auth, Server, Store};
 
-#[cfg(not(target_os = "macos"))]
-compile_error!("moor uses the macOS Keychain and only builds on macOS");
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+compile_error!("moor runs on macOS, Linux, and Windows");
 
 const HELP: &str = "\
-moor remembers SSH servers on this Mac and connects to them by name.
+moor remembers SSH servers and connects to them by name.
 
 Usage:
   moor list
@@ -22,12 +22,13 @@ Usage:
   moor ssh <name>
 
 Login kinds, chosen when you add a server:
-  password   host, port, user, and a password stored in the macOS Keychain
+  password   host, port, user, and a password kept for your user
   key        host, port, user, and a path to a private key
   plain      host, port, and user; SSH uses your agent, default keys, or ~/.ssh/config
 
 The server list is ~/.moor/servers.toml.
-Passwords are typed at the prompt and kept in the Keychain.
+A password is typed at the prompt. macOS keeps it in Keychain, Linux in the
+desktop keyring, and Windows in Credential Manager.
 
 Examples:
   moor add prod-web
@@ -211,6 +212,9 @@ fn cmd_ssh(name: &str) -> Result<(), String> {
         }
     }
     let error = ssh::exec(name, server);
+    if error.kind() == io::ErrorKind::NotFound {
+        return Err("ssh was not found. Install OpenSSH and make sure it is on PATH.".into());
+    }
     Err(format!("ssh: {error}"))
 }
 
@@ -301,7 +305,7 @@ fn ask_key() -> Result<String, String> {
                 let full = path
                     .canonicalize()
                     .map_err(|error| format!("could not read {}: {error}", path.display()))?;
-                return Ok(full.display().to_string());
+                return Ok(store::plain_absolute(full).display().to_string());
             }
             Ok(_) => eprintln!("moor: {} is not a file.", path.display()),
             Err(_) => eprintln!("moor: no key file at {}.", path.display()),
