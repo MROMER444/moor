@@ -1,7 +1,7 @@
 # moor
 
 <p align="center">
-  <img src="docs/moor-logo.jpg" alt="moor logo" width="180">
+  <img src="docs/moor-logo.png" alt="moor logo" width="180">
 </p>
 
 moor remembers SSH servers and connects to them by a short name.
