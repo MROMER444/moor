@@ -1,0 +1,20 @@
+[package]
+name = "moor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Remember SSH servers on this Mac and connect by name"
+license = "MIT"
+repository = "https://github.com/MROMER444/moor"
+readme = "README.md"
+keywords = ["ssh", "macos", "keychain"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+rpassword = "7"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+[profile.release]
+lto = "thin"
+strip = true

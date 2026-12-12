@@ -1,0 +1,93 @@
+# moor
+
+moor remembers SSH servers on this Mac and connects to them by a short name.
+
+A server is a name you pick, a host, a port, a user, and how you log in. The list lives in `~/.moor/servers.toml`. Passwords live in the macOS Keychain. Private keys stay in the files you already have; moor stores the path.
+
+## Install
+
+Rust and macOS are required.
+
+```sh
+git clone https://github.com/MROMER444/moor.git
+cd moor
+cargo install --path . --root ~/.local
+```
+
+That puts `moor` at `~/.local/bin/moor`.
+
+## Commands
+
+Register a server. Port `22` is the default. The password is typed at the prompt.
+
+```text
+$ moor add prod-web
+Host: 203.0.113.10
+Port [22]:
+User: deploy
+Login (password/key/plain): password
+Password:
+Saved prod-web.
+
+$ moor add db
+Host: 198.51.100.20
+Port [22]:
+User: ubuntu
+Login (password/key/plain): key
+Key path: ~/.ssh/id_ed25519
+Saved db.
+
+$ moor add staging
+Host: 10.0.0.8
+Port [22]: 2222
+User: omer
+Login (password/key/plain): plain
+Saved staging.
+```
+
+Three login kinds:
+
+- **password.** Host, port, user, and a password saved in the Keychain.
+- **key.** Host, port, user, and the path to a private key.
+- **plain.** Host, port, and user. This is the `ssh user@host` case: your ssh-agent, default keys, or `~/.ssh/config` do the rest.
+
+List them:
+
+```text
+$ moor list
+NAME      LOGIN     TARGET
+db        key       ubuntu@198.51.100.20:22
+prod-web  password  deploy@203.0.113.10:22
+staging   plain     omer@10.0.0.8:2222
+```
+
+Connect:
+
+```text
+$ moor ssh db
+```
+
+`moor ssh prod-web` logs in as `deploy` and uses the Keychain password. `moor ssh staging` runs `ssh -p 2222 omer@10.0.0.8`.
+
+Delete one server. A password server loses its Keychain item too.
+
+```text
+$ moor rm staging
+Removed staging.
+```
+
+## Where secrets live
+
+`~/.moor/servers.toml` holds names, hosts, ports, users, login kinds, and key paths. Its directory is readable only by you.
+
+A password is stored in the login Keychain under the service `moor`. moor talks to Keychain through `/usr/bin/security`. The password is not written in the server list and is not passed as a command argument.
+
+The first connection to a password server stores a new host key. A host key that changes later is refused. Key and plain logins use SSH's normal host-key check.
+
+Set `MOOR_HOME` to keep the server list somewhere other than `~/.moor`.
+
+## Develop
+
+```sh
+cargo test
+```

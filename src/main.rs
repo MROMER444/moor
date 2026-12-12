@@ -1,0 +1,392 @@
+mod keychain;
+mod ssh;
+mod store;
+
+use std::env;
+use std::io::{self, IsTerminal, Write};
+use std::path::Path;
+use std::process::ExitCode;
+
+use store::{Auth, Server, Store};
+
+#[cfg(not(target_os = "macos"))]
+compile_error!("moor uses the macOS Keychain and only builds on macOS");
+
+const HELP: &str = "\
+moor remembers SSH servers on this Mac and connects to them by name.
+
+Usage:
+  moor list
+  moor add <name>
+  moor rm <name>
+  moor ssh <name>
+
+Login kinds, chosen when you add a server:
+  password   host, port, user, and a password stored in the macOS Keychain
+  key        host, port, user, and a path to a private key
+  plain      host, port, and user; SSH uses your agent, default keys, or ~/.ssh/config
+
+The server list is ~/.moor/servers.toml.
+Passwords are typed at the prompt and kept in the Keychain.
+
+Examples:
+  moor add prod-web
+  moor list
+  moor ssh prod-web
+  moor rm prod-web
+";
+
+fn main() -> ExitCode {
+    // OpenSSH runs this binary as SSH_ASKPASS, with the prompt as argv[1].
+    if is_askpass() {
+        return askpass();
+    }
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    if let Err(message) = run(args) {
+        eprintln!("moor: {message}");
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
+}
+
+fn is_askpass() -> bool {
+    if env::var("MOOR_ASKPASS").ok().as_deref() != Some("1") {
+        return false;
+    }
+    let command = env::args().nth(1);
+    !matches!(
+        command.as_deref(),
+        None | Some("list" | "add" | "rm" | "ssh" | "help" | "--help" | "-h" | "--version" | "-V")
+    )
+}
+
+fn askpass() -> ExitCode {
+    let name = env::var("MOOR_SERVER").unwrap_or_default();
+    match keychain::get_password(&name) {
+        Ok(password) => {
+            println!("{password}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("moor: {message}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run(args: Vec<String>) -> Result<(), String> {
+    let mut args = args.into_iter();
+    match args.next().as_deref() {
+        None | Some("help" | "--help" | "-h") => {
+            print!("{HELP}");
+            Ok(())
+        }
+        Some("--version" | "-V") => {
+            println!("moor {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        Some("list") => {
+            reject_extra(&mut args, "list takes no arguments")?;
+            cmd_list()
+        }
+        Some("add") => {
+            let name = args.next().ok_or("usage: moor add <name>")?;
+            reject_extra(&mut args, "add takes one server name")?;
+            cmd_add(&name)
+        }
+        Some("rm") => {
+            let name = args.next().ok_or("usage: moor rm <name>")?;
+            reject_extra(&mut args, "rm takes one server name")?;
+            cmd_rm(&name)
+        }
+        Some("ssh") => {
+            let name = args.next().ok_or("usage: moor ssh <name>")?;
+            reject_extra(&mut args, "ssh takes one server name")?;
+            cmd_ssh(&name)
+        }
+        Some(other) => Err(format!("unknown command '{other}'\n\n{HELP}")),
+    }
+}
+
+fn reject_extra(args: &mut impl Iterator<Item = String>, message: &str) -> Result<(), String> {
+    if args.next().is_some() {
+        Err(message.into())
+    } else {
+        Ok(())
+    }
+}
+
+fn cmd_list() -> Result<(), String> {
+    let store = Store::load(&store::data_dir()?)?;
+    print!("{}", format_list(&store));
+    Ok(())
+}
+
+fn format_list(store: &Store) -> String {
+    if store.servers.is_empty() {
+        return "No servers yet. Register one with moor add <name>.\n".into();
+    }
+    let name_w = store
+        .servers
+        .keys()
+        .map(String::len)
+        .max()
+        .unwrap_or(0)
+        .max("NAME".len());
+    let login_w = store
+        .servers
+        .values()
+        .map(|server| server.auth.as_str().len())
+        .max()
+        .unwrap_or(0)
+        .max("LOGIN".len());
+    let mut out = format!("{:<name_w$}  {:<login_w$}  TARGET\n", "NAME", "LOGIN");
+    for (name, server) in &store.servers {
+        out.push_str(&format!(
+            "{name:<name_w$}  {:<login_w$}  {}\n",
+            server.auth,
+            server.target()
+        ));
+    }
+    out
+}
+
+fn cmd_add(name: &str) -> Result<(), String> {
+    require_name(name)?;
+    let dir = store::data_dir()?;
+    let mut saved = Store::load(&dir)?;
+    if saved.servers.contains_key(name) {
+        return Err(format!("{name} already exists"));
+    }
+    let server = prompt_server()?;
+    if server.auth == Auth::Password {
+        let password = ask_password()?;
+        keychain::set_password(name, &password)?;
+    }
+    let auth = server.auth;
+    saved.servers.insert(name.to_string(), server);
+    if let Err(error) = saved.save(&dir) {
+        if auth == Auth::Password {
+            let _ = keychain::delete_password(name);
+        }
+        return Err(error);
+    }
+    println!("Saved {name}.");
+    Ok(())
+}
+
+fn cmd_rm(name: &str) -> Result<(), String> {
+    require_name(name)?;
+    let dir = store::data_dir()?;
+    let mut saved = Store::load(&dir)?;
+    let Some(server) = saved.servers.get(name).cloned() else {
+        return Err(format!("no server named {name}"));
+    };
+    saved.servers.remove(name);
+    saved.save(&dir)?;
+    if server.auth == Auth::Password
+        && let Err(error) = keychain::delete_password(name)
+    {
+        saved.servers.insert(name.to_string(), server);
+        let _ = saved.save(&dir);
+        return Err(error);
+    }
+    println!("Removed {name}.");
+    Ok(())
+}
+
+fn cmd_ssh(name: &str) -> Result<(), String> {
+    require_name(name)?;
+    let store = Store::load(&store::data_dir()?)?;
+    let Some(server) = store.servers.get(name) else {
+        return Err(format!("no server named {name}"));
+    };
+    if server.auth == Auth::Password {
+        keychain::get_password(name)?;
+    }
+    if server.auth == Auth::Key {
+        let key = server.key.as_deref().ok_or("this server has no key path")?;
+        if !Path::new(key).is_file() {
+            return Err(format!("no key file at {key}"));
+        }
+    }
+    let error = ssh::exec(name, server);
+    Err(format!("ssh: {error}"))
+}
+
+fn require_name(name: &str) -> Result<(), String> {
+    if store::valid_name(name) {
+        Ok(())
+    } else {
+        Err("server name must start with a letter, number, or '_', and use only letters, numbers, '.', '_' or '-'".into())
+    }
+}
+
+fn prompt_server() -> Result<Server, String> {
+    let host = ask_host()?;
+    let port = ask_port()?;
+    let user = ask_user()?;
+    let auth = ask_auth()?;
+    let key = if auth == Auth::Key {
+        Some(ask_key()?)
+    } else {
+        None
+    };
+    Ok(Server {
+        host,
+        port,
+        user,
+        auth,
+        key,
+    })
+}
+
+fn ask_host() -> Result<String, String> {
+    loop {
+        let host = store::normalize_host(&ask_line("Host: ")?);
+        if store::valid_host(&host) {
+            return Ok(host);
+        }
+        eprintln!("moor: enter a host name or IP address.");
+    }
+}
+
+fn ask_port() -> Result<u16, String> {
+    loop {
+        let value = ask_line("Port [22]: ")?;
+        if value.is_empty() {
+            return Ok(22);
+        }
+        match value.parse::<u16>() {
+            Ok(port) if port > 0 => return Ok(port),
+            _ => eprintln!("moor: port must be a number from 1 to 65535."),
+        }
+    }
+}
+
+fn ask_user() -> Result<String, String> {
+    loop {
+        let user = ask_line("User: ")?;
+        if store::valid_user(&user) {
+            return Ok(user);
+        }
+        eprintln!("moor: enter a user name.");
+    }
+}
+
+fn ask_auth() -> Result<Auth, String> {
+    loop {
+        match ask_line("Login (password/key/plain): ")?
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "password" => return Ok(Auth::Password),
+            "key" => return Ok(Auth::Key),
+            "plain" => return Ok(Auth::Plain),
+            _ => eprintln!("moor: login must be password, key, or plain."),
+        }
+    }
+}
+
+fn ask_key() -> Result<String, String> {
+    loop {
+        let typed = ask_line("Key path: ")?;
+        if typed.is_empty() {
+            eprintln!("moor: enter a key path.");
+            continue;
+        }
+        let path = store::expand_tilde(&typed);
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                let full = path
+                    .canonicalize()
+                    .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+                return Ok(full.display().to_string());
+            }
+            Ok(_) => eprintln!("moor: {} is not a file.", path.display()),
+            Err(_) => eprintln!("moor: no key file at {}.", path.display()),
+        }
+    }
+}
+
+fn ask_password() -> Result<String, String> {
+    if !io::stdin().is_terminal() {
+        return Err("type the password in a terminal".into());
+    }
+    loop {
+        let password = rpassword::prompt_password("Password: ")
+            .map_err(|error| format!("could not read the password: {error}"))?;
+        if password.is_empty() {
+            eprintln!("moor: enter a password.");
+            continue;
+        }
+        if password.contains('\n') || password.contains('\r') {
+            eprintln!("moor: password cannot contain a newline.");
+            continue;
+        }
+        return Ok(password);
+    }
+}
+
+fn ask_line(label: &str) -> Result<String, String> {
+    print!("{label}");
+    io::stdout().flush().map_err(|error| error.to_string())?;
+    let mut line = String::new();
+    let read = io::stdin()
+        .read_line(&mut line)
+        .map_err(|error| error.to_string())?;
+    if read == 0 {
+        return Err("cancelled".into());
+    }
+    Ok(line.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_columns_line_up() {
+        let mut saved = Store::default();
+        saved.servers.insert(
+            "prod-web".into(),
+            Server {
+                host: "203.0.113.10".into(),
+                port: 22,
+                user: "deploy".into(),
+                auth: Auth::Password,
+                key: None,
+            },
+        );
+        saved.servers.insert(
+            "db".into(),
+            Server {
+                host: "198.51.100.20".into(),
+                port: 22,
+                user: "ubuntu".into(),
+                auth: Auth::Key,
+                key: Some("/keys/id_ed25519".into()),
+            },
+        );
+        saved.servers.insert(
+            "staging".into(),
+            Server {
+                host: "10.0.0.8".into(),
+                port: 2222,
+                user: "omer".into(),
+                auth: Auth::Plain,
+                key: None,
+            },
+        );
+        let text = format_list(&saved);
+        assert_eq!(
+            text,
+            "\
+NAME      LOGIN     TARGET
+db        key       ubuntu@198.51.100.20:22
+prod-web  password  deploy@203.0.113.10:22
+staging   plain     omer@10.0.0.8:2222
+"
+        );
+    }
+}
