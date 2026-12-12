@@ -1,5 +1,9 @@
 # moor
 
+<p align="center">
+  <img src="docs/moor-logo.jpg" alt="moor logo" width="180">
+</p>
+
 moor remembers SSH servers and connects to them by a short name.
 
 A server is a name you pick, a host, a port, a user, and how you log in. The list lives in `~/.moor/servers.toml` (`%USERPROFILE%\.moor\servers.toml` on Windows). Private keys stay in the files you already have; moor stores the path.
