@@ -20,6 +20,7 @@ moor keeps a list of servers on your machine and opens one by the short name you
 | --- | --- |
 | `moor list` | Show every server |
 | `moor add <name>` | Register one. The password is typed at the prompt |
+| `moor import [file]` | Add servers from an SSH config. The default file is `~/.ssh/config` |
 | `moor ssh <name>` | Connect with the saved details |
 | `moor rm <name>` | Remove one server, and its saved password |
 
@@ -37,6 +38,24 @@ $ moor list
 ```
 
 With no servers yet, moor prints `No servers yet. Register one with moor add <name>.`
+
+## Import from SSH config
+
+`moor import` reads `Host` names from `~/.ssh/config` and saves the ones moor does not already have. A later import leaves those entries as they are. Pass a path to read a different file.
+
+A host with `IdentityFile` is saved as a key login when that file exists, and as plain otherwise. The user comes from the config, or from your user name when the config does not set one. Wildcard patterns and `Match` blocks are skipped. A host that uses `ProxyJump` or `ProxyCommand` is skipped too, because moor connects directly.
+
+```text
+$ moor import
+Imported 2 servers from ~/.ssh/config.
+
+┌──────────┬───────┬─────────────────────────┐
+│ NAME     │ LOGIN │ TARGET                  │
+├──────────┼───────┼─────────────────────────┤
+│ db       │ plain │ ubuntu@198.51.100.20:22 │
+│ prod-web │ key   │ deploy@203.0.113.10:22  │
+└──────────┴───────┴─────────────────────────┘
+```
 
 ## Register a server
 

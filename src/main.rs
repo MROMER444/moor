@@ -1,5 +1,6 @@
 mod keychain;
 mod ssh;
+mod sshconfig;
 mod store;
 
 use std::env;
@@ -20,6 +21,7 @@ Usage:
   moor add <name>
   moor rm <name>
   moor ssh <name>
+  moor import [file]
 
 Login kinds, chosen when you add a server:
   password   host, port, user, and a password kept for your user
@@ -30,7 +32,12 @@ The server list is ~/.moor/servers.toml.
 A password is typed at the prompt. macOS keeps it in Keychain, Linux in the
 desktop keyring, and Windows in Credential Manager.
 
+moor import reads Host entries from ~/.ssh/config. Pass a file to use another
+config. Entries already in moor are left as they are. Wildcard patterns, Match
+blocks, and hosts that use ProxyJump or ProxyCommand are skipped.
+
 Examples:
+  moor import
   moor add prod-web
   moor list
   moor ssh prod-web
@@ -57,7 +64,18 @@ fn is_askpass() -> bool {
     let command = env::args().nth(1);
     !matches!(
         command.as_deref(),
-        None | Some("list" | "add" | "rm" | "ssh" | "help" | "--help" | "-h" | "--version" | "-V")
+        None | Some(
+            "list"
+                | "add"
+                | "rm"
+                | "ssh"
+                | "import"
+                | "help"
+                | "--help"
+                | "-h"
+                | "--version"
+                | "-V"
+        )
     )
 }
 
@@ -104,6 +122,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
             let name = args.next().ok_or("usage: moor ssh <name>")?;
             reject_extra(&mut args, "ssh takes one server name")?;
             cmd_ssh(&name)
+        }
+        Some("import") => {
+            let file = args.next();
+            reject_extra(&mut args, "import takes an optional config path")?;
+            cmd_import(file.as_deref())
         }
         Some(other) => Err(format!("unknown command '{other}'\n\n{HELP}")),
     }
@@ -367,6 +390,83 @@ fn ask_password() -> Result<String, String> {
     }
 }
 
+fn cmd_import(file: Option<&str>) -> Result<(), String> {
+    let home = store::home_dir()?;
+    let path = match file {
+        Some(file) => store::expand_tilde(file),
+        None => home.join(".ssh").join("config"),
+    };
+    let candidates = sshconfig::load(&path)?;
+    let dir = store::data_dir()?;
+    let mut saved = Store::load(&dir)?;
+    let env = sshconfig::ImportEnv {
+        home: &home,
+        local_user: &local_user(),
+        existing: &saved.servers,
+    };
+    let (ready, skipped) = sshconfig::select(&candidates, &env);
+    let mut imported = Store::default();
+    for item in &ready {
+        saved.servers.insert(item.name.clone(), item.server.clone());
+        imported
+            .servers
+            .insert(item.name.clone(), item.server.clone());
+    }
+    if !ready.is_empty() {
+        saved.save(&dir)?;
+    }
+    print!(
+        "{}",
+        format_import(&imported, &skipped, &display_path(&path, &home))
+    );
+    Ok(())
+}
+
+fn local_user() -> String {
+    for key in ["USER", "USERNAME"] {
+        if let Ok(user) = env::var(key)
+            && store::valid_user(&user)
+        {
+            return user;
+        }
+    }
+    String::new()
+}
+
+fn display_path(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        _ => path.display().to_string(),
+    }
+}
+
+fn format_import(imported: &Store, skipped: &[sshconfig::Skipped], from: &str) -> String {
+    let count = imported.servers.len();
+    if count == 0 && skipped.is_empty() {
+        return format!("No Host entries to import from {from}.\n");
+    }
+    let mut out = String::new();
+    if count == 0 {
+        out.push_str(&format!("Imported nothing new from {from}.\n"));
+    } else if count == 1 {
+        out.push_str(&format!("Imported 1 server from {from}.\n"));
+    } else {
+        out.push_str(&format!("Imported {count} servers from {from}.\n"));
+    }
+    if count > 0 {
+        out.push('\n');
+        out.push_str(&format_list(imported));
+    }
+    if !skipped.is_empty() {
+        out.push('\n');
+        out.push_str("Skipped:\n");
+        for item in skipped {
+            out.push_str(&format!("  {}  {}\n", item.name, item.reason));
+        }
+    }
+    out
+}
+
 fn ask_line(label: &str) -> Result<String, String> {
     print!("{label}");
     io::stdout().flush().map_err(|error| error.to_string())?;
@@ -428,6 +528,51 @@ mod tests {
 │ prod-web │ password │ deploy@203.0.113.10:22  │
 │ staging  │ plain    │ dev@10.0.0.8:2222       │
 └──────────┴──────────┴─────────────────────────┘
+"
+        );
+    }
+
+    #[test]
+    fn import_report_lists_new_servers_and_skips() {
+        let mut imported = Store::default();
+        imported.servers.insert(
+            "prod-web".into(),
+            Server {
+                host: "203.0.113.10".into(),
+                port: 22,
+                user: "deploy".into(),
+                auth: Auth::Key,
+                key: Some("/keys/id_ed25519".into()),
+            },
+        );
+        imported.servers.insert(
+            "db".into(),
+            Server {
+                host: "198.51.100.20".into(),
+                port: 22,
+                user: "ubuntu".into(),
+                auth: Auth::Plain,
+                key: None,
+            },
+        );
+        let skipped = vec![sshconfig::Skipped {
+            name: "bastion".into(),
+            reason: "ProxyJump or ProxyCommand is set, and moor connects directly".into(),
+        }];
+        assert_eq!(
+            format_import(&imported, &skipped, "~/.ssh/config"),
+            "\
+Imported 2 servers from ~/.ssh/config.
+
+┌──────────┬───────┬─────────────────────────┐
+│ NAME     │ LOGIN │ TARGET                  │
+├──────────┼───────┼─────────────────────────┤
+│ db       │ plain │ ubuntu@198.51.100.20:22 │
+│ prod-web │ key   │ deploy@203.0.113.10:22  │
+└──────────┴───────┴─────────────────────────┘
+
+Skipped:
+  bastion  ProxyJump or ProxyCommand is set, and moor connects directly
 "
         );
     }
